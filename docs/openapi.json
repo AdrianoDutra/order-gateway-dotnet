@@ -1,0 +1,138 @@
+{
+  "openapi": "3.0.1",
+  "info": {
+    "title": "Order Gateway API",
+    "version": "1.0",
+    "description": "Gateway de integração para o sistema de fulfillment: idempotência, retry com backoff, circuit breaker, timeout, rate limit e tradução de erro para status HTTP."
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "tags": ["Health"],
+        "summary": "Verificação de vivacidade.",
+        "responses": {
+          "200": { "description": "OK" }
+        }
+      }
+    },
+    "/api/orders": {
+      "post": {
+        "tags": ["Orders"],
+        "summary": "Cria um pedido no sistema de fulfillment.",
+        "description": "A chave de idempotência vem no header `Idempotency-Key`. Se o mesmo cliente repetir a chamada com a mesma chave, a resposta original é devolvida e nada é enviado de novo ao destino.\n\nSe o header não vier, o gateway gera a chave a partir do conteúdo do pedido: dois corpos idênticos do mesmo cliente contam como o mesmo pedido.",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Chave que identifica o pedido. Reenviar com a mesma chave devolve a resposta original sem chamar o destino.",
+            "required": false,
+            "schema": { "type": "string" }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/OrderRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Pedido criado no destino (ou já existia com esta chave).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/OrderResult" }
+              }
+            }
+          },
+          "400": {
+            "description": "Pedido inválido — o destino recusou e repetir não resolve.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ProblemDetails" }
+              }
+            }
+          },
+          "409": {
+            "description": "Chave já usada com um corpo diferente, ou pedido em processamento.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ProblemDetails" }
+              }
+            }
+          },
+          "503": {
+            "description": "Destino indisponível; o cliente pode tentar de novo com a mesma chave.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ProblemDetails" }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "OrderItem": {
+        "required": ["quantity", "sku"],
+        "type": "object",
+        "description": "Item de um pedido.",
+        "properties": {
+          "sku": { "type": "string", "description": "SKU do produto." },
+          "quantity": { "type": "integer", "format": "int32", "description": "Quantidade." }
+        },
+        "additionalProperties": false
+      },
+      "OrderRequest": {
+        "required": ["customerId", "items", "totalCents"],
+        "type": "object",
+        "description": "Pedido recebido pelo gateway e repassado ao sistema de fulfillment.",
+        "properties": {
+          "customerId": { "type": "string", "description": "Identificador do cliente que fez o pedido." },
+          "items": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/OrderItem" },
+            "description": "Itens do pedido."
+          },
+          "totalCents": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Valor total em centavos. Evita arredondamento de ponto flutuante."
+          }
+        },
+        "additionalProperties": false,
+        "example": {
+          "customerId": "cliente-1",
+          "totalCents": 12990,
+          "items": [{ "sku": "SKU-1", "quantity": 2 }]
+        }
+      },
+      "OrderResult": {
+        "required": ["orderId", "status"],
+        "type": "object",
+        "description": "Resposta do sistema de fulfillment.",
+        "properties": {
+          "orderId": { "type": "string", "description": "Id do pedido no sistema de destino." },
+          "status": { "type": "string", "description": "Situação atual do pedido." },
+          "trackingCode": { "type": "string", "nullable": true, "description": "Código de rastreio, quando já existe." }
+        },
+        "additionalProperties": false,
+        "example": { "orderId": "pedido-123", "status": "accepted", "trackingCode": "BR123" }
+      },
+      "ProblemDetails": {
+        "type": "object",
+        "properties": {
+          "type": { "type": "string", "nullable": true },
+          "title": { "type": "string", "nullable": true },
+          "status": { "type": "integer", "format": "int32", "nullable": true },
+          "detail": { "type": "string", "nullable": true },
+          "instance": { "type": "string", "nullable": true }
+        },
+        "additionalProperties": {}
+      }
+    }
+  }
+}
